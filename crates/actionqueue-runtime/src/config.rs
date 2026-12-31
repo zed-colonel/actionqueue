@@ -7,7 +7,8 @@ use std::time::Duration;
 /// Configuration for the ActionQueue runtime.
 #[derive(Debug, Clone)]
 pub struct RuntimeConfig {
-    /// Feature profile for new stores. Platform tenancy requires explicit opt-in.
+    /// Sorted, unique subset of the binary's store capabilities for new stores.
+    /// Enabling `platform` also requires `actor` in this profile.
     pub store_features: Vec<String>,
     /// Labels offered by the local executor; absence satisfies only unconstrained tasks.
     pub local_executor_traits: Option<actionqueue_core::executor::ExecutorTraits>,
@@ -98,6 +99,8 @@ pub enum ConfigError {
     TickIntervalTooHigh,
     /// The lease timeout exceeds the maximum (24 hours).
     LeaseTimeoutTooHigh,
+    /// The requested profile cannot be used to initialize a store.
+    InvalidStoreFeatures(actionqueue_storage::store::StoreError),
 }
 
 impl std::fmt::Display for ConfigError {
@@ -127,11 +130,19 @@ impl std::fmt::Display for ConfigError {
             ConfigError::LeaseTimeoutTooHigh => {
                 write!(f, "lease_timeout_secs must not exceed 86400 (24 hours)")
             }
+            ConfigError::InvalidStoreFeatures(err) => write!(f, "invalid store_features: {err}"),
         }
     }
 }
 
-impl std::error::Error for ConfigError {}
+impl std::error::Error for ConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidStoreFeatures(err) => Some(err),
+            _ => None,
+        }
+    }
+}
 
 pub(crate) const RESULT_TOO_LARGE: &str = "invalid handler disposition";
 pub(crate) const EXECUTOR_INTERRUPTED: &str = "executor interrupted before durable disposition";
@@ -222,7 +233,8 @@ impl RuntimeConfig {
         if self.lease_timeout_secs > 86_400 {
             return Err(ConfigError::LeaseTimeoutTooHigh);
         }
-        Ok(())
+        actionqueue_storage::store::StoreManifest::validate_features(&self.store_features)
+            .map_err(ConfigError::InvalidStoreFeatures)
     }
 }
 

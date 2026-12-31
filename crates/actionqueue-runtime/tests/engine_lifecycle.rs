@@ -11,8 +11,9 @@ use actionqueue_core::task::run_policy::RunPolicy;
 use actionqueue_core::task::task_spec::{TaskPayload, TaskSpec};
 use actionqueue_engine::time::clock::MockClock;
 use actionqueue_executor_local::handler::{AttemptDisposition, ExecutorContext, ExecutorHandler};
-use actionqueue_runtime::config::RuntimeConfig;
-use actionqueue_runtime::engine::ActionQueueEngine;
+use actionqueue_runtime::config::{ConfigError, RuntimeConfig};
+use actionqueue_runtime::engine::{ActionQueueEngine, BootstrapError};
+use actionqueue_storage::store::StoreManifest;
 
 static TEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -45,6 +46,39 @@ impl ExecutorHandler for SuccessHandler {
                 .map(|v| actionqueue_core::data_ref::DataRef::from_bytes(v).unwrap()),
         )
     }
+}
+
+#[test]
+fn invalid_store_features_fail_before_opening_storage() {
+    for features in [
+        vec!["platform", "budget", "workflow"],
+        vec!["budget", "budget"],
+        vec!["budget", "platform", "workflow"],
+        vec!["unknown"],
+    ] {
+        let data_dir = temp_data_dir();
+        let config = RuntimeConfig {
+            data_dir: data_dir.clone(),
+            store_features: features.iter().map(|s| s.to_string()).collect(),
+            ..RuntimeConfig::default()
+        };
+        let expected = ConfigError::InvalidStoreFeatures(
+            StoreManifest::new(config.store_features.clone()).unwrap_err(),
+        );
+        assert_eq!(config.validate().unwrap_err(), expected);
+        let engine = ActionQueueEngine::new(config, SuccessHandler);
+        assert!(matches!(engine.bootstrap(), Err(BootstrapError::Config(err)) if err == expected));
+        assert!(!data_dir.exists());
+    }
+}
+
+#[test]
+fn a_complete_supported_profile_validates() {
+    let config = RuntimeConfig {
+        store_features: actionqueue_storage::store::capabilities(),
+        ..RuntimeConfig::default()
+    };
+    assert_eq!(config.validate(), Ok(()));
 }
 
 #[tokio::test]

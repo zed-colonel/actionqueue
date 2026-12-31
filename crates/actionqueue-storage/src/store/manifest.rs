@@ -91,20 +91,24 @@ impl StoreManifest {
         if self.hash_algorithms.projection != "sha256" || self.hash_algorithms.backup != "sha256" {
             return Err(StoreError::InvalidManifest("unsupported hash algorithm".into()));
         }
-        if self.features.windows(2).any(|w| w[0] >= w[1]) {
+        Self::validate_features(&self.features)
+    }
+
+    /// Check a proposed feature profile against the same rules as a stored
+    /// manifest, without creating a store identity or opening any files.
+    pub fn validate_features(features: &[String]) -> Result<(), StoreError> {
+        if features.windows(2).any(|w| w[0] >= w[1]) {
             return Err(StoreError::InvalidManifest(
                 "feature profile must be sorted and unique".into(),
             ));
         }
         let supported = capabilities();
         let unsupported: Vec<_> =
-            self.features.iter().filter(|x| !supported.contains(x)).cloned().collect();
+            features.iter().filter(|x| !supported.contains(x)).cloned().collect();
         if !unsupported.is_empty() {
             return Err(StoreError::UnsupportedFeatures(unsupported));
         }
-        if self.features.iter().any(|x| x == "platform")
-            && !self.features.iter().any(|x| x == "actor")
-        {
+        if features.iter().any(|x| x == "platform") && !features.iter().any(|x| x == "actor") {
             return Err(StoreError::InvalidManifest("platform requires actor".into()));
         }
         Ok(())
